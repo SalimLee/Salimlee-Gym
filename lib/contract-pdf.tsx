@@ -315,7 +315,7 @@ const AGB_SECTIONS = [
   },
   {
     title: '3. Kündigung',
-    text: 'Die Kündigung ist schriftlich, per E-Mail oder persönlich möglich. Kündigungsfrist: 14 Tage zum Monatsende. Laufzeitverträge enden automatisch, sofern nicht verlängert.',
+    text: 'Die Kündigung ist schriftlich, per E-Mail oder persönlich möglich. Kündigungsfrist: 14 Tage zum Monatsende, frühestens zum Ende der Mindestlaufzeit. Danach ist die Mitgliedschaft mit dieser Frist monatlich kündbar.',
   },
   {
     title: '4. Zahlungsbedingungen',

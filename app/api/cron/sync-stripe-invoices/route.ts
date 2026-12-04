@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { syncStripeInvoices } from '@/lib/stripe-invoice-sync'
 import { stripe, DUNNING_FEE, getOrCreateDunningFeeProduct, getOrCreateTaxRate } from '@/lib/stripe'
 import { buildContractReminderEmail } from '@/lib/contract-reminder-email'
+import { invoiceSubscriptionId } from '@/lib/billing-rules'
 
 /**
  * Mahngebühr-Pass: addiert €4 pro ÜBERFÄLLIGER Abo-Rechnung (Rückstand), dedupliziert
@@ -37,8 +38,7 @@ async function applyOverdueDunningFees() {
     const remaining = inv.amount_due - (inv.amount_paid || 0)
     if (remaining <= 0) { skipped++; continue }
 
-    const subRef = (inv as unknown as { subscription?: string | { id?: string } | null }).subscription
-    const subId = typeof subRef === 'string' ? subRef : subRef?.id
+    const subId = invoiceSubscriptionId(inv)
     if (!subId || !liveSubs.has(subId)) { skipped++; continue } // nur aktive Abo-Rechnungen
 
     // Überfällig? (Fälligkeitsdatum + Karenz) — respektiert den Abrechnungstag der Rechnung.
@@ -47,6 +47,14 @@ async function applyOverdueDunningFees() {
 
     const customerId = typeof inv.customer === 'string' ? inv.customer : inv.customer?.id
     if (!customerId) { skipped++; continue }
+
+    // Laufende SEPA-Lastschrift ist kein Rückstand — sie braucht oft länger als die Karenz.
+    const payments = await stripe.invoicePayments.list({ invoice: inv.id as string, limit: 5, expand: ['data.payment.payment_intent'] })
+    const processing = payments.data.some(p => {
+      const pi = p.payment?.payment_intent
+      return typeof pi === 'object' && pi?.status === 'processing'
+    })
+    if (processing) { skipped++; continue }
 
     // Dedup: pro überfälliger Rechnung nur EINE Mahngebühr.
     const existing = await stripe.invoiceItems.list({ customer: customerId, limit: 100, pending: true })

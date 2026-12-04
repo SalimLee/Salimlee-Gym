@@ -1,4 +1,5 @@
 import { stripe } from '@/lib/stripe'
+import { invoiceSubscriptionId } from '@/lib/billing-rules'
 import { createClient } from '@supabase/supabase-js'
 import type Stripe from 'stripe'
 
@@ -111,8 +112,7 @@ async function enrichInvoiceFields(localInvoiceId: string, inv: Stripe.Invoice):
   else if (piStatus === 'requires_payment_method' || piStatus === 'canceled' || piStatus === 'requires_confirmation') paymentState = 'failed'
   else if ((inv.attempt_count || 0) >= 1) paymentState = 'failed'
   else paymentState = 'pending'
-  const subRef = (inv as unknown as { subscription?: string | { id?: string } | null }).subscription
-  const subId = typeof subRef === 'string' ? subRef : subRef?.id ?? null
+  const subId = invoiceSubscriptionId(inv)
   // Bewusst KEIN Fehler-Handling nötig: supabase-js wirft hier nicht, liefert error im Objekt.
   // .neq('payment_state','resolved') → manuell als "erledigt" markierte Rechnungen bleiben
   // grün und werden vom Sync NICHT wieder auf failed/processing zurückgesetzt.

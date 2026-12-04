@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { adminDelete } from '@/lib/admin-delete'
+import { kuendigungZum } from '@/lib/billing-rules'
 import {
   Card, CardHeader, Button, IconButton, Badge, Input, Select, SearchInput, Checkbox,
   Snackbar, EmptyState, SortHeader, useSort, KpiTile, type BadgeTone,
@@ -95,6 +96,7 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
   const [personalMessage, setPersonalMessage] = useState('')
   const [sendingStatus, setSendingStatus] = useState(false)
   const [emailError, setEmailError] = useState<string | null>(null)
+  const [cancelImmediately, setCancelImmediately] = useState(false)
 
   const [sendingReminder, setSendingReminder] = useState<string | null>(null)
   const [reactivating, setReactivating] = useState<string | null>(null)
@@ -218,33 +220,44 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
     resetForm()
   }
 
+  // Geschützte Admin-Routen erwarten den Supabase-Token des eingeloggten Coaches.
+  const adminHeaders = async (): Promise<Record<string, string>> => {
+    const { data } = await supabase.auth.getSession()
+    const token = data.session?.access_token
+    return { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }
+  }
+
   const confirmStatusChange = async () => {
     if (!statusModal) return
     const { sub, newStatus } = statusModal
     setSendingStatus(true)
     setEmailError(null)
 
+    // Reguläre Kündigung: Vertrag §3, 14 Tage zum Monatsende, frühestens zum Ende der
+    // Mindestlaufzeit. Das Abo läuft bis dahin weiter. "Sofort" nur als Sonderkündigung.
+    const regularEnd = newStatus === 'cancelled' && !cancelImmediately ? kuendigungZum(new Date(), sub.end_date) : null
     const stripeAction = newStatus === 'paused' ? 'pause' : newStatus === 'active' ? 'resume' : newStatus === 'cancelled' ? 'cancel' : null
     if (stripeAction && sub.stripe_subscription_id) {
       try {
         const r = await fetch('/api/subscription/stripe-action', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: stripeAction, stripeSubscriptionId: sub.stripe_subscription_id }),
+          method: 'POST', headers: await adminHeaders(),
+          body: JSON.stringify({ action: stripeAction, stripeSubscriptionId: sub.stripe_subscription_id, immediate: cancelImmediately, bindingEnd: sub.end_date }),
         })
         const d = await r.json()
         if (!r.ok) { setEmailError(d.error || 'Stripe-Aktion fehlgeschlagen'); setSendingStatus(false); return }
       } catch { setEmailError('Stripe-Verbindung fehlgeschlagen'); setSendingStatus(false); return }
     }
 
-    const { error } = await supabase.from('subscriptions').update({ status: newStatus }).eq('id', sub.id)
+    const update = regularEnd ? { status: newStatus, end_date: regularEnd } : { status: newStatus }
+    const { error } = await supabase.from('subscriptions').update(update).eq('id', sub.id)
     if (error) { setEmailError('Status konnte nicht aktualisiert werden.'); setSendingStatus(false); return }
-    setSubscriptions(prev => prev.map(s => s.id === sub.id ? { ...s, status: newStatus } : s))
+    setSubscriptions(prev => prev.map(s => s.id === sub.id ? { ...s, ...update } : s))
 
     const member = getMember(sub.member_id)
     if (member?.email) {
       try {
         const firstNext = new Date(); firstNext.setMonth(firstNext.getMonth() + 1, 1)
-        const effectiveDate = newStatus === 'cancelled' ? 'Sofort' : newStatus === 'paused' ? formatDateDE(firstNext) : undefined
+        const effectiveDate = newStatus === 'cancelled' ? (regularEnd ? formatDateDE(regularEnd) : 'Sofort') : newStatus === 'paused' ? formatDateDE(firstNext) : undefined
         await fetch('/api/subscription/send-notification', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: newStatus, memberName: member.name, memberEmail: member.email, subscriptionName: sub.name, effectiveDate, personalMessage: personalMessage || undefined }),
@@ -255,7 +268,8 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
     setSendingStatus(false)
     setStatusModal(null)
     setPersonalMessage('')
-    showSnackbar(`Status geändert auf "${STATUS_META[newStatus].label}"`)
+    setCancelImmediately(false)
+    showSnackbar(regularEnd ? `Gekündigt zum ${formatDateDE(regularEnd)}` : `Status geändert auf "${STATUS_META[newStatus].label}"`)
   }
 
   const reactivate = async (sub: Subscription) => {
@@ -272,8 +286,8 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
     if (sub.stripe_subscription_id) {
       try {
         await fetch('/api/subscription/stripe-action', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'cancel', stripeSubscriptionId: sub.stripe_subscription_id }),
+          method: 'POST', headers: await adminHeaders(),
+          body: JSON.stringify({ action: 'cancel', stripeSubscriptionId: sub.stripe_subscription_id, immediate: true }),
         })
       } catch (e) {
         console.warn('Alte Stripe-Sub konnte nicht gecancelt werden — Reminder läuft trotzdem:', e)
@@ -888,9 +902,15 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
             <div className="bg-admin-surface-soft rounded-btn p-3 space-y-2 text-[13px]">
               {statusModal.newStatus === 'cancelled' && (
                 <div className="flex justify-between">
-                  <span className="text-admin-mute">Kündigung wirksam ab</span>
-                  <strong className="text-status-danger">Sofort</strong>
+                  <span className="text-admin-mute">Letzter Mitgliedstag</span>
+                  <strong className="text-status-danger">{cancelImmediately ? 'Sofort' : formatDateDE(kuendigungZum(new Date(), statusModal.sub.end_date))}</strong>
                 </div>
+              )}
+              {statusModal.newStatus === 'cancelled' && (
+                <label className="flex items-center gap-2 pt-1">
+                  <Checkbox checked={cancelImmediately} onChange={setCancelImmediately} ariaLabel="Sofort beenden" />
+                  <span className="text-admin-mute">Sofort beenden (Sonderkündigung: Umzug, Krankheit)</span>
+                </label>
               )}
               {statusModal.newStatus === 'paused' && (
                 <div className="flex justify-between">
@@ -900,7 +920,7 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
               )}
             </div>
 
-            {statusModal.newStatus === 'cancelled' && isInBindingPeriod(statusModal.sub) && (
+            {statusModal.newStatus === 'cancelled' && cancelImmediately && isInBindingPeriod(statusModal.sub) && (
               <div className="p-3 bg-status-warning-soft border border-status-warning-border rounded-btn">
                 <p className="text-[12px] font-semibold text-status-warning">⚠ Sonderkündigung — Bindung bis {formatDateDE(statusModal.sub.end_date!)}</p>
                 <p className="text-[12px] text-status-warning mt-1">Das Abo wird trotz Bindung sofort beendet (z.B. Umzug, Sonderkündigungsrecht).</p>
@@ -925,7 +945,7 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
             )}
           </div>
           <div className="p-5 border-t border-admin-hairline flex gap-2 justify-end">
-            <Button variant="ghost" onClick={() => { setStatusModal(null); setPersonalMessage('') }} disabled={sendingStatus}>Abbrechen</Button>
+            <Button variant="ghost" onClick={() => { setStatusModal(null); setPersonalMessage(''); setCancelImmediately(false) }} disabled={sendingStatus}>Abbrechen</Button>
             <Button variant={statusModal.newStatus === 'cancelled' ? 'danger' : 'primary'} onClick={confirmStatusChange} disabled={sendingStatus}>
               {sendingStatus ? 'Wird gesendet…' :
                 statusModal.newStatus === 'active' ? 'Fortsetzen' :

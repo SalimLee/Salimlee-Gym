@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { stripe, SERVICE_FEE, DUNNING_FEE, getOrCreateServiceFeeProduct, getOrCreateDunningFeeProduct, getOrCreateTaxRate } from '@/lib/stripe'
+import { invoiceSubscriptionId } from '@/lib/billing-rules'
 import { upsertStripeInvoice } from '@/lib/stripe-invoice-sync'
 import { createClient } from '@supabase/supabase-js'
 import type Stripe from 'stripe'
@@ -144,7 +145,7 @@ export async function POST(request: NextRequest) {
       case 'invoice.created': {
         // Servicepauschale: €30 alle 6 Monate automatisch auf die Rechnung drauf
         const createdInvoice = event.data.object as Stripe.Invoice
-        const invoiceSubId = (createdInvoice as unknown as Record<string, unknown>).subscription as string | null
+        const invoiceSubId = invoiceSubscriptionId(createdInvoice)
 
         if (invoiceSubId && createdInvoice.billing_reason === 'subscription_cycle') {
           try {
@@ -203,7 +204,7 @@ export async function POST(request: NextRequest) {
           // Bei bezahlter Invoice auch Subscription auf 'active' + 'paid' setzen
           // (wichtig für SEPA-Subscriptions, bei denen async_payment_succeeded nicht immer feuert)
           if (event.type === 'invoice.paid') {
-            const invSubId = (syncInvoice as unknown as Record<string, unknown>).subscription as string | null
+            const invSubId = invoiceSubscriptionId(syncInvoice)
             if (invSubId) {
               const { error: sErr } = await supabaseAdmin
                 .from('subscriptions')
@@ -308,7 +309,7 @@ export async function POST(request: NextRequest) {
 
       case 'invoice.payment_failed': {
         const invoice = event.data.object as Stripe.Invoice
-        const stripeSubId = (invoice as unknown as Record<string, unknown>).subscription as string | null
+        const stripeSubId = invoiceSubscriptionId(invoice)
 
         if (stripeSubId) {
           await supabaseAdmin
