@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { stripe, getOrCreateStripePrice, getOrCreateStripeCustomer, getOrCreateTaxRate, getOrCreateActionCoupon, MEMBERSHIP_STRIPE_MAP } from '@/lib/stripe'
+import { stripe, getOrCreateStripePrice, getOrCreateStripeCustomer, getOrCreateTaxRate, getOrCreateActionCoupon, MEMBERSHIP_STRIPE_MAP, removeStaleCredits } from '@/lib/stripe'
 import { computeProratedFirstMonth } from '@/lib/stripe-billing'
 import { createClient } from '@supabase/supabase-js'
 
@@ -139,6 +139,8 @@ export async function POST(request: NextRequest) {
     if (config.recurring) {
       // Subscription mode for recurring memberships
       sessionParams.mode = 'subscription'
+      // Alte Kündigungs-Gutschriften weg, sonst saugt die erste Rechnung des neuen Abos sie auf.
+      await removeStaleCredits(customerId)
       sessionParams.line_items = [{ price: priceId, quantity: 1, tax_rates: [taxRateId] }]
 
       // ─────────────────────────────────────────────────────────────────────

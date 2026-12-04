@@ -1,9 +1,31 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { syncStripeInvoices } from '@/lib/stripe-invoice-sync'
-import { stripe, DUNNING_FEE, getOrCreateDunningFeeProduct, getOrCreateTaxRate } from '@/lib/stripe'
+import { stripe, DUNNING_FEE, getOrCreateDunningFeeProduct, getOrCreateTaxRate, ensureServiceFees } from '@/lib/stripe'
+import { buildDunningEmail, buildServiceFeeNoticeEmail, type MahnPosten } from '@/lib/dunning-email'
 import { buildContractReminderEmail } from '@/lib/contract-reminder-email'
-import { invoiceSubscriptionId } from '@/lib/billing-rules'
+import { invoiceSubscriptionId, naechsteMahnstufe } from '@/lib/billing-rules'
+import type Stripe from 'stripe'
+
+const LIVE = ['active', 'past_due', 'unpaid', 'trialing']
+const DAY_MS = 24 * 60 * 60 * 1000
+const FROM = process.env.EMAIL_FROM || 'Salim Lee Gym <noreply@salimlee-gym.de>'
+
+/** Laufende SEPA-Lastschrift? Dann ist die Rechnung kein Rückstand — SEPA braucht oft länger als jede Karenz. */
+async function hasProcessingPayment(invoiceId: string): Promise<boolean> {
+  const payments = await stripe.invoicePayments.list({ invoice: invoiceId, limit: 5, expand: ['data.payment.payment_intent'] })
+  return payments.data.some(p => {
+    const pi = p.payment?.payment_intent
+    return typeof pi === 'object' && pi?.status === 'processing'
+  })
+}
+
+async function sendMail(to: string, subject: string, html: string): Promise<boolean> {
+  if (!process.env.RESEND_API_KEY) return false
+  const { Resend } = await import('resend')
+  const { error } = await new Resend(process.env.RESEND_API_KEY).emails.send({ from: FROM, to, replyTo: 'info@salimlee-gym.de', subject, html })
+  return !error
+}
 
 /**
  * Mahngebühr-Pass: addiert €4 pro ÜBERFÄLLIGER Abo-Rechnung (Rückstand), dedupliziert
@@ -37,6 +59,9 @@ async function applyOverdueDunningFees() {
   for await (const inv of stripe.invoices.list({ status: 'open', limit: 100 })) {
     const remaining = inv.amount_due - (inv.amount_paid || 0)
     if (remaining <= 0) { skipped++; continue }
+    // Gebühr nur, wenn eine Abbuchung wirklich geplatzt ist. Nie versuchte Rechnungen (z.B. Entwürfe
+    // unbezahlter Abos, die wir erst abschließen) sind kein Verzug des Mitglieds.
+    if ((inv.attempt_count || 0) < 1) { skipped++; continue }
 
     const subId = invoiceSubscriptionId(inv)
     if (!subId || !liveSubs.has(subId)) { skipped++; continue } // nur aktive Abo-Rechnungen
@@ -48,13 +73,7 @@ async function applyOverdueDunningFees() {
     const customerId = typeof inv.customer === 'string' ? inv.customer : inv.customer?.id
     if (!customerId) { skipped++; continue }
 
-    // Laufende SEPA-Lastschrift ist kein Rückstand — sie braucht oft länger als die Karenz.
-    const payments = await stripe.invoicePayments.list({ invoice: inv.id as string, limit: 5, expand: ['data.payment.payment_intent'] })
-    const processing = payments.data.some(p => {
-      const pi = p.payment?.payment_intent
-      return typeof pi === 'object' && pi?.status === 'processing'
-    })
-    if (processing) { skipped++; continue }
+    if (await hasProcessingPayment(inv.id as string)) { skipped++; continue }
 
     // Dedup: pro überfälliger Rechnung nur EINE Mahngebühr.
     const existing = await stripe.invoiceItems.list({ customer: customerId, limit: 100, pending: true })
@@ -132,6 +151,101 @@ async function sendDueContractReminders() {
   return { sent }
 }
 
+/**
+ * Stripe legt für Abos im Status `unpaid` (alle Retries gescheitert) jeden Monat nur noch einen
+ * ENTWURF an und belastet nie. So sammelten sich 2026 stille Rückstände über Monate. Wir schließen
+ * solche Entwürfe nach 3 Tagen ab — ohne Abbuchung (`auto_advance: false`), nur damit eine
+ * bezahlbare Rechnung mit Zahllink entsteht, die das Mahnwesen dann einfordert.
+ */
+async function finalizeStaleDrafts() {
+  const now = Date.now()
+  let finalized = 0
+  for await (const inv of stripe.invoices.list({ status: 'draft', limit: 100 })) {
+    if (now - inv.created * 1000 < 3 * DAY_MS) continue
+    const subId = invoiceSubscriptionId(inv)
+    if (!subId) continue
+    const sub = await stripe.subscriptions.retrieve(subId)
+    if (!LIVE.includes(sub.status)) continue
+    await stripe.invoices.finalizeInvoice(inv.id as string, { auto_advance: false })
+    finalized++
+  }
+  return { finalized }
+}
+
+/**
+ * Netz unter dem Webhook: holt jede fällige, aber fehlende Servicepauschale nach (z.B. wenn der
+ * Webhook ausfiel — 2026 war er wochenlang deaktiviert). Der Posten landet auf der nächsten
+ * Abo-Rechnung; das Mitglied bekommt vorher eine Info (SEPA-Vorabankündigung).
+ */
+async function catchUpServiceFees() {
+  let added = 0
+  for await (const sub of stripe.subscriptions.list({ status: 'all', limit: 100 })) {
+    if (!LIVE.includes(sub.status)) continue
+    const created = await ensureServiceFees(sub)
+    if (created.length === 0) continue
+    added += created.length
+    const customer = await stripe.customers.retrieve(typeof sub.customer === 'string' ? sub.customer : sub.customer.id)
+    if (customer.deleted || !customer.email) continue
+    const { subject, html } = buildServiceFeeNoticeEmail({ name: customer.name || 'Mitglied', anzahl: created.length })
+    await sendMail(customer.email, subject, html)
+  }
+  return { added }
+}
+
+/**
+ * Mahnwesen: pro Kunde höchstens eine Mail je 7 Tage, mit allen überfälligen Rechnungen und je
+ * einem Zahllink. Drei Stufen (Erinnerung → Mahnung → letzte Mahnung mit Inkasso-Hinweis), danach
+ * keine Mails mehr — über Inkasso entscheidet der Coach. Stand im Stripe-Kunden (metadata
+ * dunning_level / dunning_last_sent); ist alles bezahlt, fällt der Kunde auf Stufe 0 zurück.
+ */
+async function sendDunningMails() {
+  const now = new Date()
+  const overdue = new Map<string, Stripe.Invoice[]>()
+  for await (const inv of stripe.invoices.list({ status: 'open', limit: 100 })) {
+    if (inv.amount_remaining <= 0 || inv.next_payment_attempt || !inv.hosted_invoice_url) continue // Stripe wiederholt noch
+    if (now.getTime() - (inv.due_date || inv.created) * 1000 < 7 * DAY_MS) continue
+    if (await hasProcessingPayment(inv.id as string)) continue
+    const cid = typeof inv.customer === 'string' ? inv.customer : inv.customer?.id
+    if (!cid) continue
+    overdue.set(cid, [...(overdue.get(cid) || []), inv])
+  }
+
+  let sent = 0
+  const today = now.toISOString().slice(0, 10)
+  for (const [cid, invoices] of Array.from(overdue)) {
+    const customer = await stripe.customers.retrieve(cid)
+    if (customer.deleted || !customer.email) continue
+    const step = naechsteMahnstufe(Number(customer.metadata?.dunning_level || 0), customer.metadata?.dunning_last_sent, now)
+    if (!step.senden) continue
+    const posten: MahnPosten[] = invoices
+      .sort((a, b) => a.created - b.created)
+      .map(inv => {
+        const start = inv.lines.data[0]?.period?.start
+        const label = inv.billing_reason?.startsWith('subscription') && start
+          ? `Beitrag ${new Date(start * 1000).toLocaleDateString('de-DE', { month: 'long', year: 'numeric', timeZone: 'Europe/Berlin' })}`
+          : inv.description || `Rechnung ${inv.number}`
+        return { label, cents: inv.amount_remaining, url: inv.hosted_invoice_url as string }
+      })
+    const { subject, html } = buildDunningEmail({ name: customer.name || 'Mitglied', stufe: step.stufe, posten })
+    if (!(await sendMail(customer.email, subject, html))) continue
+    await stripe.customers.update(cid, { metadata: { dunning_level: String(step.stufe), dunning_last_sent: today } })
+    sent++
+  }
+
+  // Wer alles bezahlt hat, startet beim nächsten Rückstand wieder bei der Erinnerung.
+  let reset = 0
+  const found = await stripe.customers.search({
+    query: "metadata['dunning_level']:'1' OR metadata['dunning_level']:'2' OR metadata['dunning_level']:'3'",
+    limit: 100,
+  })
+  for (const c of found.data) {
+    if (overdue.has(c.id)) continue
+    await stripe.customers.update(c.id, { metadata: { dunning_level: '0', dunning_last_sent: '' } })
+    reset++
+  }
+  return { sent, reset }
+}
+
 export async function GET(request: NextRequest) {
   // Vercel Cron Auth
   const authHeader = request.headers.get('authorization')
@@ -141,20 +255,28 @@ export async function GET(request: NextRequest) {
 
   try {
     const result = await syncStripeInvoices(30)
+    // Reihenfolge: erst Entwürfe abschließen, damit Mahngebühr und Mahnmail sie schon sehen.
+    const step = async <T,>(name: string, fn: () => Promise<T>): Promise<T | { error: string }> => {
+      try { return await fn() } catch (e) { console.warn(`${name} fehlgeschlagen:`, e); return { error: String(e) } }
+    }
+    const drafts = await step('Entwurf-Pass', finalizeStaleDrafts)
     let dunning = { added: 0, skipped: 0 }
     try {
       dunning = await applyOverdueDunningFees()
     } catch (e) {
       console.warn('Mahngebühr-Pass fehlgeschlagen:', e)
     }
+    const serviceFees = await step('Servicepauschale-Pass', catchUpServiceFees)
+    const dunningMails = await step('Mahnmail-Pass', sendDunningMails)
     let contractReminders: { sent: number; note?: string } = { sent: 0 }
     try {
       contractReminders = await sendDueContractReminders()
     } catch (e) {
       console.warn('Vertrags-Erinnerungs-Pass fehlgeschlagen:', e)
     }
-    console.log('Cron Sync + Mahngebühr + Vertrags-Erinnerung:', { result, dunning, contractReminders })
-    return NextResponse.json({ ...result, dunning, contractReminders })
+    const report = { ...result, drafts, dunning, serviceFees, dunningMails, contractReminders }
+    console.log('Cron:', report)
+    return NextResponse.json(report)
   } catch (error) {
     console.error('Cron Sync fehlgeschlagen:', error)
     return NextResponse.json({ error: 'Sync fehlgeschlagen' }, { status: 500 })

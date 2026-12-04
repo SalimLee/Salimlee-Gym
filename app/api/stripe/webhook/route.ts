@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { stripe, SERVICE_FEE, DUNNING_FEE, getOrCreateServiceFeeProduct, getOrCreateDunningFeeProduct, getOrCreateTaxRate } from '@/lib/stripe'
+import { stripe, DUNNING_FEE, getOrCreateDunningFeeProduct, getOrCreateTaxRate, ensureServiceFees } from '@/lib/stripe'
 import { invoiceSubscriptionId } from '@/lib/billing-rules'
 import { upsertStripeInvoice } from '@/lib/stripe-invoice-sync'
 import { createClient } from '@supabase/supabase-js'
@@ -149,39 +149,11 @@ export async function POST(request: NextRequest) {
 
         if (invoiceSubId && createdInvoice.billing_reason === 'subscription_cycle') {
           try {
+            // Servicepauschale je volle 6 Monate (Monat 6, 12, 18 …). Dedup + Nachholen fehlender
+            // Pauschalen macht ensureServiceFees — dieselbe Funktion nutzt der tägliche Cron.
             const sub = await stripe.subscriptions.retrieve(invoiceSubId)
-            const membershipId = sub.metadata?.membership_id
-
-            // Nur für recurring Abos (keine 10er Karte)
-            if (membershipId && membershipId !== '10er_karte') {
-              // Berechne welcher Monat das ist seit Subscription-Start
-              const anchorDate = new Date((sub.start_date || sub.created) * 1000)
-              const now = new Date()
-              const monthsSinceStart = (now.getFullYear() - anchorDate.getFullYear()) * 12 + (now.getMonth() - anchorDate.getMonth())
-
-              // Alle 6 Monate die Servicepauschale draufpacken (Monat 6, 12, 18, ...)
-              if (monthsSinceStart > 0 && monthsSinceStart % SERVICE_FEE.intervalMonths === 0) {
-                const [productId, taxRateId] = await Promise.all([
-                  getOrCreateServiceFeeProduct(),
-                  getOrCreateTaxRate(),
-                ])
-
-                await stripe.invoiceItems.create({
-                  customer: createdInvoice.customer as string,
-                  invoice: createdInvoice.id,
-                  amount: SERVICE_FEE.unitAmount,
-                  currency: 'eur',
-                  description: `${SERVICE_FEE.name} (halbjährlich)`,
-                  tax_rates: [taxRateId],
-                  metadata: {
-                    type: 'service_fee',
-                    product_id: productId,
-                  },
-                })
-
-                console.log(`Servicepauschale (${SERVICE_FEE.unitAmount / 100}€) hinzugefügt für Subscription ${invoiceSubId} (Monat ${monthsSinceStart})`)
-              }
-            }
+            const cycles = await ensureServiceFees(sub, { invoiceId: createdInvoice.id as string })
+            if (cycles.length) console.log(`Servicepauschale für ${invoiceSubId} angelegt (Zyklus ${cycles.join(', ')})`)
           } catch (e) {
             console.warn('Servicepauschale konnte nicht hinzugefügt werden:', e)
           }
@@ -235,10 +207,12 @@ export async function POST(request: NextRequest) {
             if (sErr) console.warn('Subscription-Update nach payment_intent.succeeded fehlgeschlagen:', sErr)
           }
 
-          // Wenn PaymentIntent zu einer Invoice gehört, überlassen wir das dem invoice.paid Handler.
-          const piInvoice = (pi as unknown as Record<string, unknown>).invoice as string | null
-          if (piInvoice) {
-            console.log(`payment_intent.succeeded → Invoice ${piInvoice}, wird via invoice.paid gesynct`)
+          // Gehört der PaymentIntent zu einer Rechnung (jede Abo-Zahlung), übernimmt invoice.paid.
+          // `pi.invoice` gibt es seit API basil nicht mehr — ohne diese Abfrage legte der Handler
+          // jede Abo-Zahlung lokal ein zweites Mal als Rechnung an (doppelter Umsatz im Export).
+          const owning = await stripe.invoicePayments.list({ payment: { type: 'payment_intent', payment_intent: pi.id }, limit: 1 })
+          if (owning.data.length) {
+            console.log(`payment_intent.succeeded → Invoice ${owning.data[0].invoice}, wird via invoice.paid gesynct`)
             break
           }
 

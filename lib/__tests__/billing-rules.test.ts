@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  cancelAtFuer,
-  invoiceSubscriptionId,
-  kuendigungZum,
-} from "../billing-rules";
+import { cancelAtFuer, invoiceSubscriptionId, kuendigungZum, naechsteMahnstufe, serviceFeeCyclesDue } from "../billing-rules";
 
 describe("invoiceSubscriptionId", () => {
   it("liest das Abo aus parent.subscription_details (API dahlia)", () => {
@@ -45,3 +41,32 @@ describe("kuendigungZum (14 Tage zum Monatsende, nicht vor Ende der Mindestlaufz
     expect(cancelAtFuer("2026-11-30")).toBe(1796083200);
   });
 });
+
+describe('serviceFeeCyclesDue (eine Pauschale je volle 6 Monate)', () => {
+  const unix = (s: string) => Date.parse(`${s}T10:00:00Z`) / 1000
+  it('vor Monat 6 nichts', () => {
+    expect(serviceFeeCyclesDue(unix('2026-07-15'), new Date('2026-12-04T12:00:00Z'))).toBe(0)
+  })
+  it('ab der Rechnung im 6. Monat eine', () => {
+    expect(serviceFeeCyclesDue(unix('2026-05-05'), new Date('2026-11-01T01:00:00Z'))).toBe(1)
+  })
+  it('im 12. Monat die zweite', () => {
+    expect(serviceFeeCyclesDue(unix('2026-04-14'), new Date('2027-04-01T01:00:00Z'))).toBe(2)
+  })
+})
+
+describe('naechsteMahnstufe', () => {
+  const heute = new Date('2026-12-04T18:00:00Z')
+  it('erste Erinnerung', () => {
+    expect(naechsteMahnstufe(0, null, heute)).toEqual({ senden: true, stufe: 1 })
+  })
+  it('nicht oefter als alle 7 Tage', () => {
+    expect(naechsteMahnstufe(1, '2026-11-30', heute)).toEqual({ senden: false, stufe: 1 })
+  })
+  it('nach 7 Tagen die naechste Stufe', () => {
+    expect(naechsteMahnstufe(1, '2026-11-27', heute)).toEqual({ senden: true, stufe: 2 })
+  })
+  it('nach der letzten Mahnung keine Mail mehr', () => {
+    expect(naechsteMahnstufe(3, '2026-10-01', heute)).toEqual({ senden: false, stufe: 3 })
+  })
+})

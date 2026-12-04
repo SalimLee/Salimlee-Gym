@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { stripe, getOrCreateStripePrice, getOrCreateStripeCustomer, getOrCreateTaxRate, getOrCreateActionCoupon, MEMBERSHIP_STRIPE_MAP } from '@/lib/stripe'
+import { stripe, getOrCreateStripePrice, getOrCreateStripeCustomer, getOrCreateTaxRate, getOrCreateActionCoupon, MEMBERSHIP_STRIPE_MAP, removeStaleCredits } from '@/lib/stripe'
 import { computeProratedFirstMonth } from '@/lib/stripe-billing'
 import { createClient } from '@supabase/supabase-js'
 
@@ -55,6 +55,9 @@ export async function POST(request: NextRequest) {
     }
 
     const config = MEMBERSHIP_STRIPE_MAP[membershipId]
+    // Gesetzt, wenn ein gekündigtes Abo wiederbelebt wird — die Mail erklärt dann den Neustart
+    // statt eine offene Zahlung anzumahnen.
+    let reactivationStart: Date | null = null
 
     // ─── R3: Sondervertrag/Aktion erkennen ──────────────────────────────────
     // Abo-Name-Format bei Aktionen: "Aktion: <Text> – <Tarif> (XX€ für Y Monate, danach ZZ€)".
@@ -137,6 +140,8 @@ export async function POST(request: NextRequest) {
 
     if (config.recurring) {
       sessionParams.mode = 'subscription'
+      // Alte Kündigungs-Gutschriften weg, sonst saugt die erste Rechnung des neuen Abos sie auf.
+      await removeStaleCredits(customerId)
       sessionParams.line_items = [{ price: priceId, quantity: 1, tax_rates: [taxRateId] }]
 
       // Faire Erste-Monat-Proration ab Vertragsabschluss — bzw. Reaktivierungs-Modus,
@@ -178,6 +183,7 @@ export async function POST(request: NextRequest) {
         const now = new Date()
         const anchorDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1))
         const anchorUnix = Math.floor(anchorDate.getTime() / 1000)
+        reactivationStart = anchorDate
 
         sessionParams.subscription_data = {
           billing_cycle_anchor: anchorUnix,
@@ -267,8 +273,15 @@ export async function POST(request: NextRequest) {
     const resend = new Resend(process.env.RESEND_API_KEY)
     const EMAIL_FROM = process.env.EMAIL_FROM || 'Salim Lee Gym <noreply@salimlee-gym.de>'
 
-    const emailHeading = isPaymentFailed ? 'Zahlung fehlgeschlagen' : 'Zahlungserinnerung'
-    const emailIntro = isPaymentFailed
+    const startDE = reactivationStart?.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' })
+    const monthlyDE = (effectiveMonthlyCents / 100).toFixed(2).replace('.', ',')
+    const emailHeading = isPaymentFailed ? 'Zahlung fehlgeschlagen' : reactivationStart ? 'Willkommen zurück' : 'Zahlungserinnerung'
+    const emailIntro = reactivationStart && !isPaymentFailed
+      ? `deine Mitgliedschaft <strong style="color: #fafafa;">${subscriptionName}</strong> ist für dich vorbereitet:
+                <strong style="color: #fafafa;">${monthlyDE} € pro Monat</strong>, erste Abbuchung am
+                <strong style="color: #fafafa;">${startDE}</strong>. Bitte bestätige sie über den Button unten mit deinem
+                SEPA-Lastschriftmandat — <strong style="color: #fafafa;">heute wird nichts abgebucht</strong>.`
+      : isPaymentFailed
       ? `leider konnte deine letzte Zahlung per SEPA-Lastschrift für dein Abonnement
                 <strong style="color: #fafafa;">${subscriptionName}</strong> nicht eingezogen werden
                 (z.B. wegen fehlender Deckung oder einer geänderten Bankverbindung).
@@ -283,7 +296,9 @@ export async function POST(request: NextRequest) {
       to: memberEmail,
       subject: isPaymentFailed
         ? 'Deine Zahlung ist fehlgeschlagen – Salim Lee Gym'
-        : 'Zahlungserinnerung – Salim Lee Gym',
+        : reactivationStart
+          ? 'Willkommen zurück – Salim Lee Gym'
+          : 'Zahlungserinnerung – Salim Lee Gym',
       html: `
         <!DOCTYPE html>
         <html>
@@ -307,7 +322,7 @@ export async function POST(request: NextRequest) {
               </p>
               <div style="text-align: center; margin: 30px 0;">
                 <a href="${checkoutUrl}" style="display: inline-block; padding: 16px 40px; background: linear-gradient(to right, #b00000, #900000); color: #ffffff; font-weight: bold; font-size: 16px; text-decoration: none; border-radius: 8px;">
-                  Jetzt bezahlen
+                  ${reactivationStart && !isPaymentFailed ? 'Mitgliedschaft bestätigen' : 'Jetzt bezahlen'}
                 </a>
                 <p style="color: #71717a; font-size: 12px; margin-top: 12px;">
                   Klicke auf den Button, um deine Zahlung sicher über Stripe abzuschließen.

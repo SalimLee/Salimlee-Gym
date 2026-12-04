@@ -56,3 +56,28 @@ export function kuendigungZum(heute: Date, bindungBis?: string | null): string {
 export function cancelAtFuer(letzterTag: string): number {
   return Math.floor((Date.parse(`${letzterTag}T00:00:00Z`) + DAY) / 1000);
 }
+
+/**
+ * Wie viele Servicepauschalen ein Abo bis heute schuldet: eine je volle 6 Kalendermonate seit
+ * Abo-Start (Monat 6, 12, 18 …) — dieselbe Zählung, mit der die Pauschale auf die Rechnung kommt.
+ */
+export function serviceFeeCyclesDue(startUnix: number, heute: Date, intervalMonths = 6): number {
+  const start = new Date(startUnix * 1000)
+  const months =
+    (heute.getUTCFullYear() - start.getUTCFullYear()) * 12 + (heute.getUTCMonth() - start.getUTCMonth())
+  return months > 0 ? Math.floor(months / intervalMonths) : 0
+}
+
+/**
+ * Nächste Mahnstufe eines Kunden. Höchstens eine Mail pro 7 Tage, drei Stufen
+ * (Erinnerung → Mahnung → letzte Mahnung), danach entscheidet der Coach über Inkasso.
+ */
+export function naechsteMahnstufe(
+  stufe: number,
+  zuletzt: string | null | undefined,
+  heute: Date,
+): { senden: boolean; stufe: number } {
+  if (stufe >= 3) return { senden: false, stufe }
+  if (zuletzt && heute.getTime() - Date.parse(`${zuletzt}T00:00:00Z`) < 7 * DAY) return { senden: false, stufe }
+  return { senden: true, stufe: stufe + 1 }
+}

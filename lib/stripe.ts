@@ -1,4 +1,5 @@
 import Stripe from 'stripe'
+import { serviceFeeCyclesDue } from './billing-rules'
 
 export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
 
@@ -120,6 +121,63 @@ export async function getOrCreateServiceFeeProduct(): Promise<string> {
   })
 
   return product.id
+}
+
+/**
+ * Legt fehlende Servicepauschalen eines Abos an — die einzige Stelle, die das tut (Webhook
+ * `invoice.created` und der tägliche Cron rufen beide hierher). Fällig ist je volle 6 Monate
+ * seit Abo-Start eine Pauschale. Dedup über metadata.stripe_subscription_id + cycle und einen
+ * Idempotency-Key, egal wer zuerst kommt. Mit `invoiceId` hängt die aktuelle Pauschale direkt
+ * an diese (noch offene Entwurfs-)Rechnung, sonst als Posten an die nächste Abo-Rechnung.
+ * Liefert die neu angelegten Zyklen.
+ */
+export async function ensureServiceFees(
+  sub: Stripe.Subscription,
+  opts: { invoiceId?: string } = {}
+): Promise<number[]> {
+  const membershipId = sub.metadata?.membership_id
+  if (!membershipId || membershipId === '10er_karte') return []
+  const due = serviceFeeCyclesDue(sub.start_date, new Date(), SERVICE_FEE.intervalMonths)
+  if (due === 0) return []
+
+  const customer = typeof sub.customer === 'string' ? sub.customer : sub.customer.id
+  const existing = await stripe.invoiceItems.list({ customer, limit: 100 })
+  const have = new Set(
+    existing.data
+      .filter(i => i.metadata?.type === 'service_fee' && i.metadata?.stripe_subscription_id === sub.id)
+      .map(i => i.metadata?.cycle)
+  )
+  const missing = Array.from({ length: due }, (_, i) => i + 1).filter(c => !have.has(String(c)))
+  if (missing.length === 0) return missing
+
+  const [productId, taxRateId] = await Promise.all([getOrCreateServiceFeeProduct(), getOrCreateTaxRate()])
+  for (const cycle of missing) {
+    await stripe.invoiceItems.create(
+      {
+        customer,
+        ...(opts.invoiceId && cycle === due ? { invoice: opts.invoiceId } : { subscription: sub.id }),
+        amount: SERVICE_FEE.unitAmount,
+        currency: 'eur',
+        description: `${SERVICE_FEE.name} (halbjährlich, ${cycle * SERVICE_FEE.intervalMonths}. Monat)`,
+        tax_rates: [taxRateId],
+        metadata: { type: 'service_fee', product_id: productId, stripe_subscription_id: sub.id, cycle: String(cycle) },
+      },
+      { idempotencyKey: `service_fee:${sub.id}:${cycle}` }
+    )
+  }
+  return missing
+}
+
+/**
+ * Entfernt offene Gutschriften aus früheren Kündigungen (negative Proration-Posten), bevor ein
+ * neues Abo angelegt wird. Sonst saugt dessen erste Rechnung sie auf (Dezember 2026: 80 € → 6,56 €).
+ * Kündigungen erzeugen seit `prorate: false` keine neuen mehr — das hier ist das Netz darunter.
+ */
+export async function removeStaleCredits(customerId: string): Promise<void> {
+  const pending = await stripe.invoiceItems.list({ customer: customerId, limit: 100, pending: true })
+  for (const item of pending.data) {
+    if (item.proration && item.amount < 0) await stripe.invoiceItems.del(item.id)
+  }
 }
 
 /**
