@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useMemo, useCallback } from 'react'
+import { adminHeaders } from '@/lib/admin-headers'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { adminDelete } from '@/lib/admin-delete'
 import {
@@ -83,7 +84,7 @@ export default function BookingsTab({ bookings, setBookings, supabase, onRefresh
         try {
           const booking = bookings.find(b => b.id === id)
           await fetch('/api/booking/send-notification', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            method: 'POST', headers: await adminHeaders(supabase),
             body: JSON.stringify({ bookingId: id, status, personalMessage: message || '', booking: booking ? { name: booking.name, email: booking.email, service: booking.service, preferred_date: booking.preferred_date } : undefined }),
           })
           showSnackbar(`Buchung ${status === 'confirmed' ? 'bestätigt' : 'storniert'} · E-Mail versendet`)

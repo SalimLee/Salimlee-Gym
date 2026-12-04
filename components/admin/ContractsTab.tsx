@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
+import { adminHeaders } from '@/lib/admin-headers'
 import dynamic from 'next/dynamic'
 import { pdf } from '@react-pdf/renderer'
 import { ContractPDF, MEMBERSHIP_OPTIONS, PAYMENT_OPTIONS } from '@/lib/contract-pdf'
@@ -282,7 +283,7 @@ export function ContractsTab({ members, supabase, onRefresh }: ContractsTabProps
 
       const res = await fetch('/api/contract/send-draft', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await adminHeaders(supabase),
         body: JSON.stringify({
           pdfBase64: base64,
           memberEmail: formData.email,
@@ -423,7 +424,7 @@ export function ContractsTab({ members, supabase, onRefresh }: ContractsTabProps
       try {
         const checkoutRes = await fetch('/api/stripe/create-checkout', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await adminHeaders(supabase),
           body: JSON.stringify({
             subscriptionId: subscriptionData.id,
             memberEmail: formData.email,
@@ -476,7 +477,7 @@ export function ContractsTab({ members, supabase, onRefresh }: ContractsTabProps
 
       const res = await fetch('/api/contract/send', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await adminHeaders(supabase),
         body: JSON.stringify({
           contractData: formData,
           pdfBase64: base64,

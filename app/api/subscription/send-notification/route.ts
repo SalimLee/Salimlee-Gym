@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requireAdminClient } from '@/lib/admin-auth'
 
 export async function POST(request: NextRequest) {
+  // Verschickt Mails im Namen des Gyms (und erzeugt Zahlungslinks) — nur für eingeloggte Coaches.
+  const auth = await requireAdminClient(request)
+  if (!auth.ok) return auth.response
+
   try {
     if (!process.env.RESEND_API_KEY) {
       return NextResponse.json({ error: 'Resend nicht konfiguriert' }, { status: 200 })

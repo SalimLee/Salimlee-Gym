@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requireAdminClient } from '@/lib/admin-auth'
 import { stripe, getOrCreateStripePrice, getOrCreateStripeCustomer, getOrCreateTaxRate, getOrCreateActionCoupon, MEMBERSHIP_STRIPE_MAP, removeStaleCredits } from '@/lib/stripe'
 import { computeProratedFirstMonth } from '@/lib/stripe-billing'
 import { createClient } from '@supabase/supabase-js'
@@ -10,6 +11,10 @@ const supabaseAdmin = createClient(
 )
 
 export async function POST(request: NextRequest) {
+  // Nur für eingeloggte Coaches — ohne Login könnte jeder diese Aktion auslösen.
+  const auth = await requireAdminClient(request)
+  if (!auth.ok) return auth.response
+
   try {
     if (!process.env.STRIPE_SECRET_KEY) {
       return NextResponse.json(

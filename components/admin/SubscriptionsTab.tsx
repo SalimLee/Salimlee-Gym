@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { adminDelete } from '@/lib/admin-delete'
+import { adminHeaders as getAdminHeaders } from '@/lib/admin-headers'
 import { kuendigungZum } from '@/lib/billing-rules'
 import {
   Card, CardHeader, Button, IconButton, Badge, Input, Select, SearchInput, Checkbox,
@@ -221,11 +222,7 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
   }
 
   // Geschützte Admin-Routen erwarten den Supabase-Token des eingeloggten Coaches.
-  const adminHeaders = async (): Promise<Record<string, string>> => {
-    const { data } = await supabase.auth.getSession()
-    const token = data.session?.access_token
-    return { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }
-  }
+  const adminHeaders = () => getAdminHeaders(supabase)
 
   const confirmStatusChange = async () => {
     if (!statusModal) return
@@ -259,7 +256,7 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
         const firstNext = new Date(); firstNext.setMonth(firstNext.getMonth() + 1, 1)
         const effectiveDate = newStatus === 'cancelled' ? (regularEnd ? formatDateDE(regularEnd) : 'Sofort') : newStatus === 'paused' ? formatDateDE(firstNext) : undefined
         await fetch('/api/subscription/send-notification', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: await adminHeaders(),
           body: JSON.stringify({ status: newStatus, memberName: member.name, memberEmail: member.email, subscriptionName: sub.name, effectiveDate, personalMessage: personalMessage || undefined }),
         })
       } catch { /* silent */ }
@@ -311,7 +308,7 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
     // 3) Reminder mit neuem Checkout-Link senden.
     try {
       const res = await fetch('/api/subscription/send-reminder', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: await adminHeaders(),
         body: JSON.stringify({ subscriptionId: sub.id, memberEmail: member.email, memberName: member.name, subscriptionName: sub.name, reason: wasPaymentFailed ? 'payment_failed' : undefined }),
       })
       const data = await res.json()
@@ -332,7 +329,7 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
     if (!member) { setSendingReminder(null); return }
     try {
       const res = await fetch('/api/subscription/send-reminder', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: await adminHeaders(),
         body: JSON.stringify({ subscriptionId: sub.id, memberEmail: member.email, memberName: member.name, subscriptionName: sub.name, reason: sub.payment_status === 'failed' ? 'payment_failed' : undefined }),
       })
       const data = await res.json()
@@ -352,7 +349,7 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
     if (!member?.email) { showSnackbar('Keine E-Mail hinterlegt', 'danger'); setSendingContract(null); return }
     try {
       const res = await fetch('/api/subscription/contract-reminder', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: await adminHeaders(),
         body: JSON.stringify({ memberEmail: member.email, memberName: member.name, subscriptionName: sub.name, endDate: sub.end_date }),
       })
       const data = await res.json()
@@ -372,7 +369,7 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
       if (!member?.email) { failed++; continue }
       try {
         const r = await fetch('/api/subscription/contract-reminder', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: await adminHeaders(),
           body: JSON.stringify({ memberEmail: member.email, memberName: member.name, subscriptionName: s.name, endDate: s.end_date }),
         })
         const d = await r.json().catch(() => ({}))
@@ -395,7 +392,7 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
       if (!member) { failed++; continue }
       try {
         const r = await fetch('/api/subscription/send-reminder', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: await adminHeaders(),
           body: JSON.stringify({ subscriptionId: sub.id, memberEmail: member.email, memberName: member.name, subscriptionName: sub.name }),
         })
         const d = await r.json()
@@ -413,7 +410,7 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
     setChangingPlan(true); setChangePlanError(null)
     try {
       const res = await fetch('/api/subscription/change-plan', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: await adminHeaders(),
         body: JSON.stringify({ subscriptionId: changePlan.id, newMembershipId: selectedPlanId }),
       })
       const data = await res.json()
@@ -435,7 +432,7 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
     setApplyingDiscount(true); setDiscountError(null)
     try {
       const res = await fetch('/api/subscription/apply-discount', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: await adminHeaders(),
         body: JSON.stringify({ subscriptionId: discountSub.id, aktionsPreis: preis, aktionsMonate: monate }),
       })
       const data = await res.json()
@@ -456,7 +453,7 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
     setUpdatingPm(sub.id)
     try {
       const res = await fetch('/api/subscription/update-payment-method', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: await adminHeaders(),
         body: JSON.stringify({ subscriptionId: sub.id, memberEmail: member.email, memberName: member.name, sendMail: true }),
       })
       const data = await res.json()
@@ -494,7 +491,7 @@ export default function SubscriptionsTab({ subscriptions, setSubscriptions, memb
   const runStripeResync = async () => {
     setResyncing(true)
     try {
-      const r = await fetch('/api/admin/resync-stripe', { method: 'POST' })
+      const r = await fetch('/api/admin/resync-stripe', { method: 'POST', headers: await adminHeaders() })
       const d = await r.json()
       if (!r.ok || d.error) showSnackbar(d.error || 'Re-Sync fehlgeschlagen', 'danger')
       else {

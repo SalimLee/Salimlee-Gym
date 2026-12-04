@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useCallback, useEffect, useMemo } from 'react'
+import { adminHeaders } from '@/lib/admin-headers'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import TaxExportModal from './TaxExportModal'
 import {
@@ -138,7 +139,7 @@ export default function InvoicesTab({ invoices, setInvoices, members, supabase, 
     if (member?.email) {
       try {
         const res = await fetch('/api/invoice/send-paid', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: await adminHeaders(supabase),
           body: JSON.stringify({ memberName: member.name, memberEmail: member.email, invoiceNumber: inv.invoice_number, description: inv.description, amount: inv.amount, dueDate: inv.due_date, paidDate: today, createdAt: inv.created_at, notes: inv.notes }),
         })
         const data = await res.json()
@@ -158,7 +159,7 @@ export default function InvoicesTab({ invoices, setInvoices, members, supabase, 
     if (member?.email) {
       try {
         const res = await fetch('/api/invoice/send-dunning', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: await adminHeaders(supabase),
           body: JSON.stringify({ memberName: member.name, memberEmail: member.email, invoiceNumber: inv.invoice_number, description: inv.description, amount: inv.amount, dueDate: inv.due_date, createdAt: inv.created_at, notes: inv.notes }),
         })
         const data = await res.json()

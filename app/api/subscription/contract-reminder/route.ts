@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requireAdminClient } from '@/lib/admin-auth'
 import { buildContractReminderEmail } from '@/lib/contract-reminder-email'
 
 /**
@@ -9,6 +10,10 @@ import { buildContractReminderEmail } from '@/lib/contract-reminder-email'
  * Sie verschickt ausschließlich eine E-Mail (Resend). Nichts Aktives wird gekippt.
  */
 export async function POST(request: NextRequest) {
+  // Nur für eingeloggte Coaches — ohne Login könnte jeder diese Aktion auslösen.
+  const auth = await requireAdminClient(request)
+  if (!auth.ok) return auth.response
+
   try {
     if (!process.env.RESEND_API_KEY) {
       return NextResponse.json({ error: 'Resend nicht konfiguriert' }, { status: 500 })

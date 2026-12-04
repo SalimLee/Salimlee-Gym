@@ -77,7 +77,7 @@ export async function POST(request: NextRequest) {
             const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'
             const checkoutRes = await fetch(`${baseUrl}/api/stripe/create-checkout`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'application/json', authorization: request.headers.get('authorization') ?? '' },
               body: JSON.stringify({
                 subscriptionId: sub.id,
                 memberEmail: new_email,
@@ -102,7 +102,7 @@ export async function POST(request: NextRequest) {
     const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'
     const sendRes = await fetch(`${baseUrl}/api/contract/send`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', authorization: request.headers.get('authorization') ?? '' },
       body: JSON.stringify({
         pdfBase64,
         memberEmail: new_email,

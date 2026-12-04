@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requireAdminClient } from "@/lib/admin-auth";
 import { stripe } from "@/lib/stripe";
 import { syncStripeInvoices } from "@/lib/stripe-invoice-sync";
 import { createClient } from "@supabase/supabase-js";
@@ -17,7 +18,11 @@ const supabaseAdmin = createClient(
  *
  * Wird vom Admin manuell getriggert, wenn Webhook-Events verpasst wurden.
  */
-export async function POST() {
+export async function POST(request: NextRequest) {
+  // Nur für eingeloggte Coaches — ohne Login könnte jeder diese Aktion auslösen.
+  const auth = await requireAdminClient(request)
+  if (!auth.ok) return auth.response
+
   try {
     // 1. Invoices syncen (90 Tage zurück)
     const invoiceResult = await syncStripeInvoices(90);

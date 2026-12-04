@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requireAdminClient } from '@/lib/admin-auth'
 import { stripe } from '@/lib/stripe'
 import { createClient } from '@supabase/supabase-js'
 
@@ -18,6 +19,10 @@ const supabaseAdmin = createClient(
  * Fasst NUR das Abo an (Coupon) — kein neuer Checkout, keine Kündigung.
  */
 export async function POST(request: NextRequest) {
+  // Nur für eingeloggte Coaches — ohne Login könnte jeder diese Aktion auslösen.
+  const auth = await requireAdminClient(request)
+  if (!auth.ok) return auth.response
+
   try {
     const { subscriptionId, aktionsPreis, aktionsMonate } = await request.json()
     if (!subscriptionId || typeof aktionsPreis !== 'number' || typeof aktionsMonate !== 'number') {

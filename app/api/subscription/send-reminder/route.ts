@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requireAdminClient } from '@/lib/admin-auth'
 import { stripe, getOrCreateStripePrice, getOrCreateStripeCustomer, getOrCreateTaxRate, getOrCreateActionCoupon, MEMBERSHIP_STRIPE_MAP, removeStaleCredits } from '@/lib/stripe'
 import { computeProratedFirstMonth } from '@/lib/stripe-billing'
 import { createClient } from '@supabase/supabase-js'
@@ -32,6 +33,10 @@ function findMembershipId(subscriptionName: string): string | null {
 }
 
 export async function POST(request: NextRequest) {
+  // Verschickt Mails im Namen des Gyms (und erzeugt Zahlungslinks) — nur für eingeloggte Coaches.
+  const auth = await requireAdminClient(request)
+  if (!auth.ok) return auth.response
+
   try {
     if (!process.env.STRIPE_SECRET_KEY) {
       return NextResponse.json({ error: 'Stripe nicht konfiguriert' }, { status: 500 })

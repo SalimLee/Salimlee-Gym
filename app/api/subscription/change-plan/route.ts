@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requireAdminClient } from '@/lib/admin-auth'
 import { stripe, getOrCreateStripePrice, getOrCreateTaxRate, MEMBERSHIP_STRIPE_MAP } from '@/lib/stripe'
 import { createClient } from '@supabase/supabase-js'
 
@@ -22,6 +23,10 @@ const supabaseAdmin = createClient(
  *    - Admin klickt danach "Erinnerung" → neuer Link mit neuem Tarif geht raus
  */
 export async function POST(request: NextRequest) {
+  // Nur für eingeloggte Coaches — ohne Login könnte jeder diese Aktion auslösen.
+  const auth = await requireAdminClient(request)
+  if (!auth.ok) return auth.response
+
   try {
     const { subscriptionId, newMembershipId } = await request.json()
 
