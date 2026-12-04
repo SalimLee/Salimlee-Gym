@@ -184,6 +184,9 @@ async function catchUpServiceFees() {
     const created = await ensureServiceFees(sub)
     if (created.length === 0) continue
     added += created.length
+    // Info nur, wo wirklich abgebucht wird. Bei `unpaid` bucht Stripe nicht — dort kommt die
+    // Pauschale mit dem Zahllink der Mahnung.
+    if (sub.status === 'unpaid') continue
     const customer = await stripe.customers.retrieve(typeof sub.customer === 'string' ? sub.customer : sub.customer.id)
     if (customer.deleted || !customer.email) continue
     const { subject, html } = buildServiceFeeNoticeEmail({ name: customer.name || 'Mitglied', anzahl: created.length })
