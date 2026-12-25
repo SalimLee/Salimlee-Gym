@@ -325,7 +325,7 @@ const AGB_SECTIONS = [
   },
   {
     title: '4. Zahlungsbedingungen',
-    text: 'Beiträge sind monatlich im Voraus fällig. Bei Zahlungsverzug kann eine Sperrung/Kündigung erfolgen. Mahngebühr: 5 Euro. Rückbuchungskosten trägt das Mitglied.',
+    text: 'Beiträge sind monatlich im Voraus fällig. Bei Zahlungsverzug kann eine Sperrung/Kündigung erfolgen. Mahngebühr: 4 Euro. Rückbuchungskosten trägt das Mitglied. Bleibt eine fällige Forderung trotz Mahnung offen, kann sie zum Einzug an ein Inkassounternehmen (derzeit paywise GmbH) übergeben werden; die dabei entstehenden, gesetzlich erstattungsfähigen Kosten trägt das Mitglied.',
   },
   {
     title: '5. Sonderkündigung',
@@ -341,7 +341,7 @@ const AGB_SECTIONS = [
   },
   {
     title: '8. Kinder & Jugendliche',
-    text: 'Kindertraining ab 3 Jahren. Minderjährige benötigen die Unterschrift eines Erziehungsberechtigten. Mutwillige Schäden werden berechnet.',
+    text: 'Kindertraining ab 3 Jahren. Minderjährige benötigen die Unterschrift eines Erziehungsberechtigten. Der/die unterzeichnende Erziehungsberechtigte haftet neben dem Mitglied als Gesamtschuldner für alle Zahlungen aus diesem Vertrag (Beiträge, Servicepauschale, Gebühren). Mutwillige Schäden werden berechnet.',
   },
   {
     title: '9. Widerrufsrecht',
@@ -725,6 +725,9 @@ function Page4({ data }: { data: ContractData }) {
       <View style={{ border: '1px solid #eeeeee', padding: 10, marginBottom: 8 }}>
         <Text style={{ fontSize: 10, fontFamily: 'Helvetica-Bold', marginBottom: 8 }}>
           Unterschrift Erziehungsberechtigte/r (bei Minderjährigen)
+        </Text>
+        <Text style={{ fontSize: 8, color: '#555555', marginBottom: 6 }}>
+          Mit meiner Unterschrift stimme ich dem Vertrag zu und hafte neben dem Mitglied für alle Zahlungen aus diesem Vertrag (AGB Nr. 8).
         </Text>
         {(data.erziehungsberechtigterVorname || data.erziehungsberechtigterNachname) && (
           <View style={{ flexDirection: 'row', gap: 20, marginBottom: 6 }}>

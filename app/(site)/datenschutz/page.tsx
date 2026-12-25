@@ -124,9 +124,37 @@ export default function DatenschutzPage() {
             </p>
           </section>
 
-          {/* 8. Ihre Rechte */}
+          {/* 8. Zahlungsabwicklung */}
           <section>
-            <h2 className="text-xl font-bold text-dark-100 mb-3">8. Ihre Rechte</h2>
+            <h2 className="text-xl font-bold text-dark-100 mb-3">8. Zahlungsabwicklung (Stripe)</h2>
+            <p>
+              Beiträge, Servicepauschale und Gebühren rechnen wir über 
+              <strong className="text-dark-100">Stripe</strong> (Stripe Payments Europe Ltd., Irland) ab, in der Regel
+              per SEPA-Lastschrift. Dafür übermitteln wir Name, E-Mail-Adresse, Anschrift, Bankverbindung und die
+              Rechnungsdaten an Stripe.
+            </p>
+            <p className="mt-2">Rechtsgrundlage: Art. 6 Abs. 1 lit. b DSGVO (Vertragsdurchführung).</p>
+          </section>
+
+          {/* 9. Forderungsmanagement */}
+          <section>
+            <h2 className="text-xl font-bold text-dark-100 mb-3">9. Forderungsmanagement (paywise)</h2>
+            <p>
+              Bleibt eine fällige Forderung trotz Mahnung offen, übergeben wir sie zum Einzug an die 
+              <strong className="text-dark-100">paywise GmbH</strong> (Inkassodienstleister, Deutschland). Dabei
+              übermitteln wir die dafür erforderlichen Daten: Name, Anschrift, Geburtsdatum, E-Mail-Adresse und
+              Telefonnummer, Vertrags- und Rechnungsdaten, Mahnhistorie sowie Zahlungen. Bei minderjährigen Mitgliedern
+              betrifft dies auch die Daten der haftenden Erziehungsberechtigten.
+            </p>
+            <p className="mt-2">
+              Rechtsgrundlage: Art. 6 Abs. 1 lit. b DSGVO (Vertragsdurchführung) und Art. 6 Abs. 1 lit. f DSGVO
+              (berechtigtes Interesse an der Durchsetzung offener Forderungen).
+            </p>
+          </section>
+
+          {/* 10. Ihre Rechte */}
+          <section>
+            <h2 className="text-xl font-bold text-dark-100 mb-3">10. Ihre Rechte</h2>
             <p>Sie haben gegenüber uns folgende Rechte hinsichtlich der Sie betreffenden personenbezogenen Daten:</p>
             <ul className="list-disc list-inside mt-2 space-y-1">
               <li>Recht auf Auskunft (Art. 15 DSGVO)</li>
@@ -143,11 +171,11 @@ export default function DatenschutzPage() {
             </p>
           </section>
 
-          {/* 9. Aktualität */}
+          {/* 11. Aktualität */}
           <section>
-            <h2 className="text-xl font-bold text-dark-100 mb-3">9. Aktualität und Änderung dieser Datenschutzerklärung</h2>
+            <h2 className="text-xl font-bold text-dark-100 mb-3">11. Aktualität und Änderung dieser Datenschutzerklärung</h2>
             <p>
-              Diese Datenschutzerklärung ist aktuell gültig und hat den Stand Februar 2026. Durch die Weiterentwicklung
+              Diese Datenschutzerklärung ist aktuell gültig und hat den Stand Dezember 2026. Durch die Weiterentwicklung
               unserer Website oder aufgrund geänderter gesetzlicher Vorgaben kann es notwendig werden, diese
               Datenschutzerklärung zu ändern.
             </p>

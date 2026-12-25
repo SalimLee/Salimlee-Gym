@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { stripe } from '@/lib/stripe'
 
 const ALLOWED_TABLES = [
   'bookings',
@@ -81,6 +82,23 @@ export async function POST(request: NextRequest) {
     const adminClient = createClient(supabaseUrl, serviceKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     })
+
+    // Mitglieder mit offenen Forderungen nicht löschen: Abo-Zuordnung (stripe_customer_id) und
+    // Stammdaten gehen per CASCADE verloren, dann ist die Forderung nicht mehr einziehbar.
+    if (table === 'members' && column === 'id') {
+      const { data: subs } = await adminClient.from('subscriptions').select('stripe_customer_id').eq('member_id', id)
+      const customerIds = Array.from(new Set((subs || []).map(s => s.stripe_customer_id).filter((c): c is string => !!c)))
+      for (const customer of customerIds) {
+        const open = await stripe.invoices.list({ customer, status: 'open', limit: 100 })
+        const offen = open.data.reduce((sum, inv) => sum + inv.amount_remaining, 0)
+        if (offen > 0) {
+          return NextResponse.json(
+            { error: `Mitglied hat offene Rechnungen über ${(offen / 100).toFixed(2).replace('.', ',')} €. Nicht löschen, sondern kündigen – sonst ist die Forderung nicht mehr einziehbar.` },
+            { status: 409 }
+          )
+        }
+      }
+    }
 
     const { error } = await adminClient.from(table).delete().eq(column, id)
 
