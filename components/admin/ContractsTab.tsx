@@ -6,6 +6,7 @@ import dynamic from 'next/dynamic'
 import { pdf } from '@react-pdf/renderer'
 import { ContractPDF, MEMBERSHIP_OPTIONS, PAYMENT_OPTIONS } from '@/lib/contract-pdf'
 import type { ContractData } from '@/lib/contract-pdf'
+import { contractStammdaten, isMinor, parsePlzOrt } from '@/lib/stammdaten'
 import {
   loadOwnerSignature,
   saveOwnerSignature,
@@ -57,6 +58,10 @@ const INITIAL_FORM: ContractData = {
   bic: '',
   bank: '',
   fotoEinwilligung: true,
+  erziehungsberechtigterVorname: '',
+  erziehungsberechtigterNachname: '',
+  erziehungsberechtigterStrasse: '',
+  erziehungsberechtigterPlzOrt: '',
   ortDatum: `Reutlingen, ${new Date().toLocaleDateString('de-DE')}`,
 }
 
@@ -184,14 +189,25 @@ export function ContractsTab({ members, supabase, onRefresh }: ContractsTabProps
     )
   }, [formData])
 
+  // Minderjährig bei Vertragsabschluss (heute) → Erziehungsberechtigte sind Pflicht.
+  const minderjaehrig = isMinor(formData.geburtsdatum, new Date().toISOString().slice(0, 10))
+
   const isFormValid = useMemo(() => {
     const base =
       formData.vorname.trim() !== '' &&
       formData.nachname.trim() !== '' &&
       formData.email.trim() !== '' &&
+      // Anschrift und Geburtsdatum: ohne sie ist eine Forderung nicht einziehbar (Inkasso).
+      formData.strasse.trim() !== '' &&
+      parsePlzOrt(formData.plzOrt) !== null &&
+      formData.geburtsdatum !== '' &&
       formData.mitgliedschaft !== '' &&
       formData.zahlungsweise !== ''
     if (!base) return false
+    if (isMinor(formData.geburtsdatum, new Date().toISOString().slice(0, 10))) {
+      if (!formData.erziehungsberechtigterVorname?.trim() || !formData.erziehungsberechtigterNachname?.trim()) return false
+      if (formData.erziehungsberechtigterPlzOrt?.trim() && !parsePlzOrt(formData.erziehungsberechtigterPlzOrt)) return false
+    }
     if (formData.mitgliedschaft === 'individuell') return isCustomActionValid
     return true
   }, [formData, isCustomActionValid])
@@ -347,6 +363,13 @@ export function ContractsTab({ members, supabase, onRefresh }: ContractsTabProps
         }
       } catch (e) {
         console.warn('Mitglied Erstellung fehlgeschlagen:', e)
+      }
+
+      // Stammdaten (Migration 011) in eigenem Update: Fehlt das Schema noch, darf das den
+      // Vertragsabschluss nicht blockieren.
+      if (memberId) {
+        const { error: stammErr } = await supabase.from('members').update(contractStammdaten(formData)).eq('id', memberId)
+        if (stammErr) console.warn('Stammdaten nicht gespeichert (Migration 011 ausgeführt?):', stammErr.message)
       }
 
       if (!memberId) {
@@ -624,11 +647,11 @@ export function ContractsTab({ members, supabase, onRefresh }: ContractsTabProps
               {[
                 { key: 'vorname', label: 'Vorname *', type: 'text' },
                 { key: 'nachname', label: 'Nachname *', type: 'text' },
-                { key: 'strasse', label: 'Straße / Hausnr.', type: 'text' },
-                { key: 'plzOrt', label: 'PLZ / Ort', type: 'text' },
+                { key: 'strasse', label: 'Straße / Hausnr. *', type: 'text' },
+                { key: 'plzOrt', label: 'PLZ / Ort *', type: 'text', placeholder: '72764 Reutlingen' },
                 { key: 'telefon', label: 'Telefon', type: 'tel' },
                 { key: 'email', label: 'E-Mail *', type: 'email' },
-                { key: 'geburtsdatum', label: 'Geburtsdatum', type: 'date' },
+                { key: 'geburtsdatum', label: 'Geburtsdatum *', type: 'date' },
                 { key: 'notfallkontakt', label: 'Notfallkontakt', type: 'text' },
               ].map((field) => (
                 <div key={field.key}>
@@ -636,12 +659,44 @@ export function ContractsTab({ members, supabase, onRefresh }: ContractsTabProps
                   <input
                     type={field.type}
                     value={formData[field.key as keyof ContractData] as string}
+                    placeholder={'placeholder' in field ? field.placeholder : undefined}
                     onChange={(e) => updateField(field.key as keyof ContractData, e.target.value)}
                     className="w-full px-4 py-2.5 bg-dark-800 border border-dark-700 rounded-lg text-dark-100 focus:border-brand-500 focus:outline-none text-sm"
                   />
                 </div>
               ))}
             </div>
+            {formData.plzOrt.trim() !== '' && !parsePlzOrt(formData.plzOrt) && (
+              <p className="text-xs text-red-400 mt-2">PLZ / Ort bitte im Format „72764 Reutlingen" eintragen.</p>
+            )}
+
+            {minderjaehrig && (
+              <div className="mt-6">
+                <h4 className="text-sm font-bold mb-1">Erziehungsberechtigte/r *</h4>
+                <p className="text-xs text-dark-400 mb-3">
+                  Das Mitglied ist minderjährig. Anschrift leer lassen, wenn sie gleich ist wie beim Mitglied.
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {[
+                    { key: 'erziehungsberechtigterVorname', label: 'Vorname *', placeholder: '' },
+                    { key: 'erziehungsberechtigterNachname', label: 'Nachname *', placeholder: '' },
+                    { key: 'erziehungsberechtigterStrasse', label: 'Straße / Hausnr.', placeholder: 'wie Mitglied' },
+                    { key: 'erziehungsberechtigterPlzOrt', label: 'PLZ / Ort', placeholder: 'wie Mitglied' },
+                  ].map((field) => (
+                    <div key={field.key}>
+                      <label className="block text-sm font-semibold text-dark-300 mb-1">{field.label}</label>
+                      <input
+                        type="text"
+                        value={(formData[field.key as keyof ContractData] as string | undefined) ?? ''}
+                        placeholder={field.placeholder}
+                        onChange={(e) => updateField(field.key as keyof ContractData, e.target.value)}
+                        className="w-full px-4 py-2.5 bg-dark-800 border border-dark-700 rounded-lg text-dark-100 focus:border-brand-500 focus:outline-none text-sm"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Mitgliedschaft */}

@@ -9,7 +9,23 @@ import {
 } from './ui'
 import { MemberPhotoUpload } from './MemberPhotoUpload'
 
-interface Member { id: string; created_at: string; updated_at: string; name: string; email: string; phone: string | null; notes: string | null; active: boolean; photo_url?: string | null }
+interface Member { id: string; created_at: string; updated_at: string; name: string; email: string; phone: string | null; notes: string | null; active: boolean; photo_url?: string | null
+  // Stammdaten (Migration 011)
+  street?: string | null; postal_code?: string | null; city?: string | null; birth_date?: string | null
+  guardian_first_name?: string | null; guardian_last_name?: string | null
+  guardian_street?: string | null; guardian_postal_code?: string | null; guardian_city?: string | null
+}
+
+// Anschrift, Geburtsdatum, Erziehungsberechtigte — für Inkasso, Stripe und Rechnungen.
+const STAMMDATEN_KEYS = [
+  'street', 'postal_code', 'city', 'birth_date',
+  'guardian_first_name', 'guardian_last_name', 'guardian_street', 'guardian_postal_code', 'guardian_city',
+] as const
+type StammdatenKey = typeof STAMMDATEN_KEYS[number]
+const EMPTY_FORM = {
+  name: '', email: '', phone: '', notes: '',
+  ...(Object.fromEntries(STAMMDATEN_KEYS.map(k => [k, ''])) as Record<StammdatenKey, string>),
+}
 interface Subscription { id: string; created_at: string; updated_at: string; member_id: string; name: string; type: string; start_date: string; end_date: string | null; total_units: number | null; remaining_units: number | null; price: number; status: 'active' | 'expired' | 'cancelled' | 'paused' | 'pending'; notes: string | null }
 interface Invoice { id: string; created_at: string; updated_at: string; member_id: string; invoice_number: string; description: string; amount: number; status: 'open' | 'paid' | 'overdue' | 'cancelled'; due_date: string; paid_date: string | null; notes: string | null }
 interface Booking { id: string; created_at: string; updated_at: string; name: string; email: string; phone: string | null; service: string; preferred_date: string | null; message: string | null; status: 'pending' | 'confirmed' | 'cancelled'; admin_notes: string | null }
@@ -44,7 +60,7 @@ export default function MembersTab({ members, setMembers, subscriptions, invoice
   const [selectedMember, setSelectedMember] = useState<Member | null>(null)
   const [showForm, setShowForm] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [formData, setFormData] = useState({ name: '', email: '', phone: '', notes: '' })
+  const [formData, setFormData] = useState(EMPTY_FORM)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -120,24 +136,44 @@ export default function MembersTab({ members, setMembers, subscriptions, invoice
 
   // Aktionen ─────────────────────────────────────────────────────────────────
   const resetForm = () => {
-    setFormData({ name: '', email: '', phone: '', notes: '' })
+    setFormData(EMPTY_FORM)
     setEditingId(null)
     setShowForm(false)
   }
 
+  // Stammdaten (Migration 011) in eigenem Update: Fehlt das Schema noch, bleibt der Rest gespeichert.
+  // Nur wenn etwas eingetragen ist oder vorher etwas da war — sonst nervt die Warnung bei jeder Änderung.
+  const saveStammdaten = async (id: string, before?: Member): Promise<Member | null> => {
+    const stammdaten = Object.fromEntries(STAMMDATEN_KEYS.map(k => [k, formData[k].trim() || null]))
+    const touched = STAMMDATEN_KEYS.some(k => stammdaten[k] || before?.[k])
+    if (!touched) return null
+    const { data, error } = await supabase.from('members').update(stammdaten).eq('id', id).select().single()
+    if (error) { showSnackbar('Stammdaten nicht gespeichert – Migration 011 fehlt noch', 'danger'); return null }
+    return data
+  }
+
   const saveMember = async () => {
     if (!formData.name || !formData.email) return
+    if ([formData.postal_code, formData.guardian_postal_code].some(plz => plz.trim() && !/^\d{5}$/.test(plz.trim()))) {
+      showSnackbar('PLZ muss aus 5 Ziffern bestehen', 'danger')
+      return
+    }
     setSaving(true)
     if (editingId) {
       const { data, error } = await supabase.from('members').update({ name: formData.name, email: formData.email, phone: formData.phone || null, notes: formData.notes || null }).eq('id', editingId).select().single()
       if (!error && data) {
-        setMembers(prev => prev.map(m => m.id === editingId ? data : m))
-        if (selectedMember?.id === editingId) setSelectedMember(data)
         showSnackbar('Mitglied aktualisiert')
+        const full = (await saveStammdaten(editingId, members.find(m => m.id === editingId))) ?? data
+        setMembers(prev => prev.map(m => m.id === editingId ? full : m))
+        if (selectedMember?.id === editingId) setSelectedMember(full)
       } else if (error) showSnackbar('Aktualisierung fehlgeschlagen', 'danger')
     } else {
       const { data, error } = await supabase.from('members').insert({ name: formData.name, email: formData.email, phone: formData.phone || null, notes: formData.notes || null }).select().single()
-      if (!error && data) { setMembers(prev => [data, ...prev]); showSnackbar('Mitglied angelegt') }
+      if (!error && data) {
+        showSnackbar('Mitglied angelegt')
+        const full = (await saveStammdaten(data.id)) ?? data
+        setMembers(prev => [full, ...prev])
+      }
       else if (error) showSnackbar('Anlegen fehlgeschlagen', 'danger')
     }
     setSaving(false)
@@ -170,7 +206,10 @@ export default function MembersTab({ members, setMembers, subscriptions, invoice
   }
 
   const startEdit = (m: Member) => {
-    setFormData({ name: m.name, email: m.email, phone: m.phone || '', notes: m.notes || '' })
+    setFormData({
+      name: m.name, email: m.email, phone: m.phone || '', notes: m.notes || '',
+      ...(Object.fromEntries(STAMMDATEN_KEYS.map(k => [k, m[k] || ''])) as Record<StammdatenKey, string>),
+    })
     setEditingId(m.id)
     setShowForm(true)
   }
@@ -278,6 +317,47 @@ export default function MembersTab({ members, setMembers, subscriptions, invoice
               <span className="admin-caption block mb-1">Notizen</span>
               <Input type="text" value={formData.notes} onChange={e => setFormData(p => ({ ...p, notes: e.target.value }))} />
             </label>
+          </div>
+          <p className="admin-caption mt-5 mb-2">Anschrift und Geburtsdatum — nötig für Inkasso und Rechnungen</p>
+          <div className="grid sm:grid-cols-4 gap-3">
+            {([
+              ['street', 'Straße / Hausnr.', 'sm:col-span-2'],
+              ['postal_code', 'PLZ', ''],
+              ['city', 'Ort', ''],
+              ['birth_date', 'Geburtsdatum', ''],
+            ] as const).map(([key, label, span]) => (
+              <label key={key} className={`block ${span}`}>
+                <span className="admin-caption block mb-1">{label}</span>
+                <Input
+                  type={key === 'birth_date' ? 'date' : 'text'}
+                  inputMode={key === 'postal_code' ? 'numeric' : undefined}
+                  maxLength={key === 'postal_code' ? 5 : undefined}
+                  value={formData[key]}
+                  onChange={e => setFormData(p => ({ ...p, [key]: e.target.value }))}
+                />
+              </label>
+            ))}
+          </div>
+          <p className="admin-caption mt-5 mb-2">Erziehungsberechtigte/r — nur bei Minderjährigen, Anschrift leer = wie Mitglied</p>
+          <div className="grid sm:grid-cols-4 gap-3">
+            {([
+              ['guardian_first_name', 'Vorname', 'sm:col-span-2'],
+              ['guardian_last_name', 'Nachname', 'sm:col-span-2'],
+              ['guardian_street', 'Straße / Hausnr.', 'sm:col-span-2'],
+              ['guardian_postal_code', 'PLZ', ''],
+              ['guardian_city', 'Ort', ''],
+            ] as const).map(([key, label, span]) => (
+              <label key={key} className={`block ${span}`}>
+                <span className="admin-caption block mb-1">{label}</span>
+                <Input
+                  type="text"
+                  inputMode={key === 'guardian_postal_code' ? 'numeric' : undefined}
+                  maxLength={key === 'guardian_postal_code' ? 5 : undefined}
+                  value={formData[key]}
+                  onChange={e => setFormData(p => ({ ...p, [key]: e.target.value }))}
+                />
+              </label>
+            ))}
           </div>
           <div className="flex justify-end gap-2 mt-4">
             <Button variant="ghost" onClick={resetForm}>Abbrechen</Button>

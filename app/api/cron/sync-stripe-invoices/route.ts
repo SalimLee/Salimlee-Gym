@@ -9,6 +9,8 @@ import type Stripe from 'stripe'
 
 const LIVE = ['active', 'past_due', 'unpaid', 'trialing']
 const DAY_MS = 24 * 60 * 60 * 1000
+export const maxDuration = 300 // mehrere Stripe-Pässe hintereinander; wie tax-export
+
 const FROM = process.env.EMAIL_FROM || 'Salim Lee Gym <noreply@salimlee-gym.de>'
 
 /** Laufende SEPA-Lastschrift? Dann ist die Rechnung kein Rückstand — SEPA braucht oft länger als jede Karenz. */
@@ -20,11 +22,53 @@ async function hasProcessingPayment(invoiceId: string): Promise<boolean> {
   })
 }
 
-async function sendMail(to: string, subject: string, html: string): Promise<boolean> {
-  if (!process.env.RESEND_API_KEY) return false
+/** Verschickt eine Mail und liefert die Resend-ID (für das Mahnprotokoll), bei Fehler null. */
+async function sendMail(to: string, subject: string, html: string): Promise<string | null> {
+  if (!process.env.RESEND_API_KEY) return null
   const { Resend } = await import('resend')
-  const { error } = await new Resend(process.env.RESEND_API_KEY).emails.send({ from: FROM, to, replyTo: 'info@salimlee-gym.de', subject, html })
-  return !error
+  const { data, error } = await new Resend(process.env.RESEND_API_KEY).emails.send({ from: FROM, to, replyTo: 'info@salimlee-gym.de', subject, html })
+  return error ? null : data?.id ?? 'ohne-id'
+}
+
+const adminDb = () =>
+  createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    { auth: { autoRefreshToken: false, persistSession: false } }
+  )
+
+/**
+ * Mahnprotokoll (Migration 011): paywise übernimmt jede Mahnung mit Datum und Frist als Nachweis;
+ * in Stripe steht nur die letzte. Best effort — fehlt die Tabelle, läuft der Mahnlauf trotzdem.
+ */
+async function logDunning(e: { customerId: string; level: number; sentAt: string; invoices: Stripe.Invoice[]; resendId: string }) {
+  try {
+    const db = adminDb()
+    const { data: sub } = await db
+      .from('subscriptions')
+      .select('member_id')
+      .eq('stripe_customer_id', e.customerId)
+      .not('member_id', 'is', null)
+      .limit(1)
+      .maybeSingle()
+    const deadline = new Date(Date.parse(`${e.sentAt}T00:00:00Z`) + 7 * DAY_MS).toISOString().slice(0, 10) // „innerhalb von 7 Tagen"
+    const { error } = await db.from('dunning_events').upsert(
+      {
+        stripe_customer_id: e.customerId,
+        member_id: sub?.member_id ?? null,
+        level: e.level,
+        sent_at: e.sentAt,
+        deadline,
+        invoice_ids: e.invoices.map(i => i.id),
+        amount_cents: e.invoices.reduce((a, i) => a + i.amount_remaining, 0),
+        resend_id: e.resendId,
+      },
+      { onConflict: 'stripe_customer_id,level,sent_at', ignoreDuplicates: true }
+    )
+    if (error) console.warn('Mahnprotokoll nicht geschrieben (Migration 011 ausgeführt?):', error.message)
+  } catch (err) {
+    console.warn('Mahnprotokoll fehlgeschlagen:', err)
+  }
 }
 
 /**
@@ -230,8 +274,10 @@ async function sendDunningMails() {
         return { label, cents: inv.amount_remaining, url: inv.hosted_invoice_url as string }
       })
     const { subject, html } = buildDunningEmail({ name: customer.name || 'Mitglied', stufe: step.stufe, posten })
-    if (!(await sendMail(customer.email, subject, html))) continue
+    const resendId = await sendMail(customer.email, subject, html)
+    if (!resendId) continue
     await stripe.customers.update(cid, { metadata: { dunning_level: String(step.stufe), dunning_last_sent: today } })
+    await logDunning({ customerId: cid, level: step.stufe, sentAt: today, invoices, resendId })
     sent++
   }
 
@@ -247,6 +293,39 @@ async function sendDunningMails() {
     reset++
   }
   return { sent, reset }
+}
+
+/**
+ * Anschrift aus `members` an den Stripe-Kunden geben (Rechnungs-PDF, paywise-Stripe-Anbindung).
+ * Eine Stelle für Vertragsformular, Dashboard und Nachpflege: geprüft werden nur Mitglieder, die in
+ * den letzten 3 Tagen geändert wurden. Fehlt Migration 011, liefert die Abfrage einen Fehler — dann
+ * passiert einfach nichts.
+ */
+async function syncCustomerAddresses() {
+  const since = new Date(Date.now() - 3 * DAY_MS).toISOString()
+  const { data, error } = await adminDb()
+    .from('members')
+    .select('street, postal_code, city, country, subscriptions(stripe_customer_id)')
+    .gte('updated_at', since)
+    .not('street', 'is', null)
+    .not('postal_code', 'is', null)
+    .not('city', 'is', null)
+  if (error) return { synced: 0, note: error.message }
+
+  type Row = { street: string; postal_code: string; city: string; country: string | null; subscriptions: { stripe_customer_id: string | null }[] | null }
+  let synced = 0
+  for (const m of (data || []) as Row[]) {
+    const ids = new Set((m.subscriptions || []).map(s => s.stripe_customer_id).filter((id): id is string => !!id))
+    for (const id of Array.from(ids)) {
+      const customer = await stripe.customers.retrieve(id)
+      if (customer.deleted) continue
+      const a = customer.address
+      if (a?.line1 === m.street && a?.postal_code === m.postal_code && a?.city === m.city) continue
+      await stripe.customers.update(id, { address: { line1: m.street, postal_code: m.postal_code, city: m.city, country: m.country || 'DE' } })
+      synced++
+    }
+  }
+  return { synced }
 }
 
 export async function GET(request: NextRequest) {
@@ -271,13 +350,14 @@ export async function GET(request: NextRequest) {
     }
     const serviceFees = await step('Servicepauschale-Pass', catchUpServiceFees)
     const dunningMails = await step('Mahnmail-Pass', sendDunningMails)
+    const addresses = await step('Anschriften-Pass', syncCustomerAddresses)
     let contractReminders: { sent: number; note?: string } = { sent: 0 }
     try {
       contractReminders = await sendDueContractReminders()
     } catch (e) {
       console.warn('Vertrags-Erinnerungs-Pass fehlgeschlagen:', e)
     }
-    const report = { ...result, drafts, dunning, serviceFees, dunningMails, contractReminders }
+    const report = { ...result, drafts, dunning, serviceFees, dunningMails, addresses, contractReminders }
     console.log('Cron:', report)
     return NextResponse.json(report)
   } catch (error) {

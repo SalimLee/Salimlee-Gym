@@ -47,6 +47,12 @@ export interface ContractData {
   // Foto-Einwilligung
   fotoEinwilligung: boolean
 
+  // Erziehungsberechtigte/r (nur bei Minderjährigen). Anschrift leer = wie Mitglied.
+  erziehungsberechtigterVorname?: string
+  erziehungsberechtigterNachname?: string
+  erziehungsberechtigterStrasse?: string
+  erziehungsberechtigterPlzOrt?: string
+
   // Unterschriften (base64 data URLs)
   unterschriftMitglied?: string
   unterschriftErziehungsberechtigter?: string
@@ -720,6 +726,26 @@ function Page4({ data }: { data: ContractData }) {
         <Text style={{ fontSize: 10, fontFamily: 'Helvetica-Bold', marginBottom: 8 }}>
           Unterschrift Erziehungsberechtigte/r (bei Minderjährigen)
         </Text>
+        {(data.erziehungsberechtigterVorname || data.erziehungsberechtigterNachname) && (
+          <View style={{ flexDirection: 'row', gap: 20, marginBottom: 6 }}>
+            <View style={{ flex: 1 }}>
+              <FieldRow
+                label="Name:"
+                value={`${data.erziehungsberechtigterVorname ?? ''} ${data.erziehungsberechtigterNachname ?? ''}`.trim()}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <FieldRow
+                label="Anschrift:"
+                value={
+                  data.erziehungsberechtigterStrasse
+                    ? `${data.erziehungsberechtigterStrasse}, ${data.erziehungsberechtigterPlzOrt ?? ''}`.replace(/, $/, '')
+                    : 'wie Mitglied'
+                }
+              />
+            </View>
+          </View>
+        )}
         <View style={{ flexDirection: 'row', gap: 20 }}>
           <View style={{ flex: 1 }}>
             <Text style={styles.signatureLabel}>Ort, Datum:</Text>
