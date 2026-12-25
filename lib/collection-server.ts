@@ -228,7 +228,7 @@ async function ensureDebtor(payload: { your_reference: string }, idempotencyKey:
 
 /** Übergabe eines Mitglieds an paywise: Schuldner → Auftrag mit allen Forderungen → abschließen. */
 export async function handoverCustomer(db: SupabaseClient, cid: string): Promise<{ ok: boolean; message: string; missing?: string[] }> {
-  if (!paywiseConfig()) return { ok: false, message: 'paywise ist nicht eingerichtet (PAYWISE_API_KEY fehlt).' }
+  if (!paywiseConfig()) return { ok: false, message: 'paywise ist nicht eingerichtet (PAYWISE_API_KEY / PAYWISE_SANDBOX_KEY fehlt).' }
   const invoices = (await overdueInvoicesByCustomer()).get(cid) || []
   if (!invoices.length) return { ok: false, message: 'Keine überfälligen Rechnungen (mehr) offen.' }
   const k = await loadCustomerCase(db, cid, invoices)

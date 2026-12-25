@@ -2,7 +2,7 @@
  * Schlanker Client für die paywise Case Management API v2 (fetch, Bearer, Idempotency-Key).
  * Ohne PAYWISE_API_KEY ist die Integration aus: paywiseConfig() liefert null, nichts wird gesendet.
  *
- * Env: PAYWISE_API_KEY (Sandbox-Schlüssel beginnen mit pw_sbx_), optional PAYWISE_API_URL,
+ * Env: PAYWISE_API_KEY oder PAYWISE_SANDBOX_KEY (Sandbox, pw_sbx_…), optional PAYWISE_API_URL,
  *      PAYWISE_WEBHOOK_SECRET (Webhook-Signatur), PAYWISE_AUTO_HANDOVER=true (Vollautomatik).
  */
 
@@ -18,9 +18,11 @@ export interface PaywiseConfig {
 }
 
 export function paywiseConfig(): PaywiseConfig | null {
-  const apiKey = process.env.PAYWISE_API_KEY?.trim();
+  // PAYWISE_API_KEY (Produktion) hat Vorrang; PAYWISE_SANDBOX_KEY für den Testbetrieb.
+  const live = process.env.PAYWISE_API_KEY?.trim();
+  const apiKey = live || process.env.PAYWISE_SANDBOX_KEY?.trim();
   if (!apiKey) return null;
-  const sandbox = apiKey.startsWith("pw_sbx_");
+  const sandbox = !live || apiKey.startsWith("pw_sbx_");
   return {
     apiKey,
     baseUrl: (
@@ -57,7 +59,7 @@ export async function paywiseRequest<T>(
     throw new PaywiseError(
       0,
       null,
-      "paywise ist nicht eingerichtet (PAYWISE_API_KEY fehlt)",
+      "paywise ist nicht eingerichtet (PAYWISE_API_KEY / PAYWISE_SANDBOX_KEY fehlt)",
     );
   const headers: Record<string, string> = {
     Authorization: `Bearer ${config.apiKey}`,

@@ -77,3 +77,16 @@ describe('Abbildung auf paywise', () => {
       .toEqual(['additional_debtor_ids: A legal guardian is required.'])
   })
 })
+
+describe('paywiseConfig', () => {
+  it('nimmt PAYWISE_SANDBOX_KEY als Sandbox, PAYWISE_API_KEY hat Vorrang', async () => {
+    const { paywiseConfig } = await import('../paywise')
+    const old = { ...process.env }
+    delete process.env.PAYWISE_API_KEY; delete process.env.PAYWISE_API_URL
+    process.env.PAYWISE_SANDBOX_KEY = 'test-key'
+    expect(paywiseConfig()).toMatchObject({ environment: 'sandbox', baseUrl: 'https://api-sandbox.paywise.de' })
+    process.env.PAYWISE_API_KEY = 'live-key'
+    expect(paywiseConfig()).toMatchObject({ apiKey: 'live-key', environment: 'production', baseUrl: 'https://api.paywise.de' })
+    process.env = old
+  })
+})

@@ -164,7 +164,7 @@ export default function CollectionTab({
             </Badge>
           ) : (
             <Badge tone="danger" dot>
-              paywise nicht eingerichtet – PAYWISE_API_KEY fehlt
+              paywise nicht eingerichtet – PAYWISE_API_KEY / PAYWISE_SANDBOX_KEY fehlt
             </Badge>
           )}
           <Badge tone={data.auto ? "brand" : "neutral"}>

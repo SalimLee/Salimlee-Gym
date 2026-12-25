@@ -12,14 +12,14 @@
  */
 import { randomUUID } from "node:crypto";
 
-const key = process.env.PAYWISE_API_KEY;
+const key = process.env.PAYWISE_API_KEY || process.env.PAYWISE_SANDBOX_KEY;
 if (!key) {
-  console.error("PAYWISE_API_KEY fehlt.");
+  console.error("PAYWISE_API_KEY oder PAYWISE_SANDBOX_KEY fehlt.");
   process.exit(1);
 }
 const base =
   process.env.PAYWISE_API_URL ||
-  (key.startsWith("pw_sbx_")
+  (key.startsWith("pw_sbx_") || !process.env.PAYWISE_API_KEY
     ? "https://api-sandbox.paywise.de"
     : "https://api.paywise.de");
 const url =
