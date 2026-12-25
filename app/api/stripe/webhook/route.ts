@@ -4,6 +4,7 @@ import { invoiceSubscriptionId } from '@/lib/billing-rules'
 import { upsertStripeInvoice } from '@/lib/stripe-invoice-sync'
 import { createClient } from '@supabase/supabase-js'
 import type Stripe from 'stripe'
+import { reportDirectPayment } from '@/lib/collection-server'
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -183,6 +184,16 @@ export async function POST(request: NextRequest) {
                 .update({ status: 'active', payment_status: 'paid' })
                 .eq('stripe_subscription_id', invSubId)
               if (sErr) console.warn('Subscription-Update nach invoice.paid fehlgeschlagen:', sErr)
+            }
+          }
+
+          // Beim Inkasso: Zahlt das Mitglied doch an uns, sofort an paywise melden — sonst treibt
+          // paywise einen bezahlten Betrag weiter ein. Schlägt es fehl, holt der Cron es nach.
+          if (event.type === 'invoice.paid' && syncInvoice.metadata?.paywise_claim_id && syncInvoice.metadata?.paywise_settled !== 'true') {
+            try {
+              await reportDirectPayment(supabaseAdmin, syncInvoice.id as string)
+            } catch (e) {
+              console.error(`paywise: Direktzahlung für ${syncInvoice.id} NICHT gemeldet (Cron versucht es erneut):`, e)
             }
           }
         } catch (e) {

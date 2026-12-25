@@ -5,6 +5,8 @@ import { stripe, DUNNING_FEE, getOrCreateDunningFeeProduct, getOrCreateTaxRate, 
 import { buildDunningEmail, buildServiceFeeNoticeEmail, type MahnPosten } from '@/lib/dunning-email'
 import { buildContractReminderEmail } from '@/lib/contract-reminder-email'
 import { invoiceSubscriptionId, naechsteMahnstufe } from '@/lib/billing-rules'
+import { invoiceLabel } from '@/lib/collection'
+import { runCollectionPass } from '@/lib/collection-server'
 import type Stripe from 'stripe'
 
 const LIVE = ['active', 'past_due', 'unpaid', 'trialing']
@@ -103,6 +105,7 @@ async function applyOverdueDunningFees() {
   for await (const inv of stripe.invoices.list({ status: 'open', limit: 100 })) {
     const remaining = inv.amount_due - (inv.amount_paid || 0)
     if (remaining <= 0) { skipped++; continue }
+    if (inv.metadata?.paywise_claim_id) { skipped++; continue } // beim Inkasso: paywise rechnet die Kosten ab
     // Gebühr nur, wenn eine Abbuchung wirklich geplatzt ist. Nie versuchte Rechnungen (z.B. Entwürfe
     // unbezahlter Abos, die wir erst abschließen) sind kein Verzug des Mitglieds.
     if ((inv.attempt_count || 0) < 1) { skipped++; continue }
@@ -250,6 +253,7 @@ async function sendDunningMails() {
   const overdue = new Map<string, Stripe.Invoice[]>()
   for await (const inv of stripe.invoices.list({ status: 'open', limit: 100 })) {
     if (inv.amount_remaining <= 0 || inv.next_payment_attempt || !inv.hosted_invoice_url) continue // Stripe wiederholt noch
+    if (inv.metadata?.paywise_claim_id) continue // beim Inkasso: nicht parallel zu paywise mahnen
     if (now.getTime() - (inv.due_date || inv.created) * 1000 < 7 * DAY_MS) continue
     if (await hasProcessingPayment(inv.id as string)) continue
     const cid = typeof inv.customer === 'string' ? inv.customer : inv.customer?.id
@@ -266,13 +270,7 @@ async function sendDunningMails() {
     if (!step.senden) continue
     const posten: MahnPosten[] = invoices
       .sort((a, b) => a.created - b.created)
-      .map(inv => {
-        const start = inv.lines.data[0]?.period?.start
-        const label = inv.billing_reason?.startsWith('subscription') && start
-          ? `Beitrag ${new Date(start * 1000).toLocaleDateString('de-DE', { month: 'long', year: 'numeric', timeZone: 'Europe/Berlin' })}`
-          : inv.description || `Rechnung ${inv.number}`
-        return { label, cents: inv.amount_remaining, url: inv.hosted_invoice_url as string }
-      })
+      .map(inv => ({ label: invoiceLabel(inv), cents: inv.amount_remaining, url: inv.hosted_invoice_url as string }))
     const { subject, html } = buildDunningEmail({ name: customer.name || 'Mitglied', stufe: step.stufe, posten })
     const resendId = await sendMail(customer.email, subject, html)
     if (!resendId) continue
@@ -351,13 +349,14 @@ export async function GET(request: NextRequest) {
     const serviceFees = await step('Servicepauschale-Pass', catchUpServiceFees)
     const dunningMails = await step('Mahnmail-Pass', sendDunningMails)
     const addresses = await step('Anschriften-Pass', syncCustomerAddresses)
+    const collection = await step('Inkasso-Pass', () => runCollectionPass(adminDb()))
     let contractReminders: { sent: number; note?: string } = { sent: 0 }
     try {
       contractReminders = await sendDueContractReminders()
     } catch (e) {
       console.warn('Vertrags-Erinnerungs-Pass fehlgeschlagen:', e)
     }
-    const report = { ...result, drafts, dunning, serviceFees, dunningMails, addresses, contractReminders }
+    const report = { ...result, drafts, dunning, serviceFees, dunningMails, addresses, collection, contractReminders }
     console.log('Cron:', report)
     return NextResponse.json(report)
   } catch (error) {

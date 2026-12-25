@@ -10,6 +10,7 @@ import InvoicesTab from '@/components/admin/InvoicesTab'
 import { ContractsTab } from '@/components/admin/ContractsTab'
 import ContractArchiveTab from '@/components/admin/ContractArchiveTab'
 import TrainingTab from '@/components/admin/TrainingTab'
+import CollectionTab from '@/components/admin/CollectionTab'
 import type { Exercise, WorkoutWithExercises } from '@/types'
 
 const supabase = createClient(
@@ -22,7 +23,7 @@ interface Member { id: string; created_at: string; updated_at: string; name: str
 interface Subscription { id: string; created_at: string; updated_at: string; member_id: string; name: string; type: string; start_date: string; end_date: string | null; total_units: number | null; remaining_units: number | null; price: number; status: 'active' | 'expired' | 'cancelled' | 'paused' | 'pending'; notes: string | null; payment_status?: string | null; stripe_checkout_session_id?: string | null; stripe_subscription_id?: string | null }
 interface Invoice { id: string; created_at: string; updated_at: string; member_id: string; invoice_number: string; description: string; amount: number; status: 'open' | 'paid' | 'overdue' | 'cancelled'; due_date: string; paid_date: string | null; notes: string | null; source?: 'manual' | 'stripe'; stripe_invoice_id?: string | null; stripe_invoice_pdf_url?: string | null }
 
-type TabId = 'overview' | 'bookings' | 'members' | 'subscriptions' | 'invoices' | 'contracts' | 'contract_archive' | 'training'
+type TabId = 'overview' | 'bookings' | 'members' | 'subscriptions' | 'invoices' | 'collection' | 'contracts' | 'contract_archive' | 'training'
 
 interface NavItem {
   id: TabId
@@ -127,6 +128,9 @@ export default function AdminDashboard() {
     { id: 'invoices', label: 'Rechnungen', group: 'business',
       icon: <svg className="w-[18px] h-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z" /></svg>,
       badge: () => (openInvoices > 0 ? openInvoices : null),
+    },
+    { id: 'collection', label: 'Inkasso', group: 'business',
+      icon: <svg className="w-[18px] h-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" /></svg>,
     },
     { id: 'contracts', label: 'Verträge', group: 'content',
       icon: <svg className="w-[18px] h-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>,
@@ -358,6 +362,7 @@ export default function AdminDashboard() {
               {activeTab === 'invoices' && (
                 <InvoicesTab invoices={invoices} setInvoices={setInvoices} members={members} supabase={supabase} onRefresh={loadData} />
               )}
+              {activeTab === 'collection' && <CollectionTab supabase={supabase} />}
               {activeTab === 'contracts' && (
                 <ContractsTab members={members} supabase={supabase} onRefresh={loadData} />
               )}
